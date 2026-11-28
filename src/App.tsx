@@ -147,6 +147,12 @@ function Heimdall() {
     warmUp((p) => setProgress(p)).finally(() => checkDevice(lang).then(setDevice));
   };
 
+  // Load Gemini Nano as soon as it's available, so the first Look doesn't pay the cold start.
+  useEffect(() => {
+    if (device === 'available') ensureWarm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device]);
+
   const setBusyBoth = (v: boolean) => {
     busyRef.current = v;
     setBusy(v);

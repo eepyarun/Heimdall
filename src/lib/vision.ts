@@ -89,6 +89,22 @@ export async function fileToPart(file: File): Promise<Part> {
   return toJpegPart(bmp, bmp.width, bmp.height);
 }
 
+/** Gemini Nano encodes images much faster when they are smaller; text-heavy modes keep more detail. */
+const ON_DEVICE_MAX_SIDE: Record<Mode, number> = { describe: 640, identify: 768, ask: 640, read: 1024, translate: 1024 };
+
+async function shrinkPart(part: Part, maxSide: number): Promise<Part> {
+  const d = (part as { inlineData: { data: string; mimeType: string } }).inlineData;
+  try {
+    const img = new Image();
+    img.src = `data:${d.mimeType};base64,${d.data}`;
+    await img.decode();
+    if (Math.max(img.naturalWidth, img.naturalHeight) <= maxSide) return part;
+    return await toJpegPart(img, img.naturalWidth, img.naturalHeight, maxSide);
+  } catch {
+    return part;
+  }
+}
+
 export function partToDataUrl(part: Part): string {
   const d = (part as { inlineData: { data: string; mimeType: string } }).inlineData;
   return `data:${d.mimeType};base64,${d.data}`;
@@ -134,7 +150,7 @@ const SCHEMAS: Record<Mode, Record<string, unknown>> = {
   ask: { type: 'object', properties: base, required: baseRequired },
 };
 
-const WORDS: Record<Mode, number> = { describe: 40, read: 70, identify: 40, translate: 70, ask: 45 };
+const WORDS: Record<Mode, number> = { describe: 30, read: 50, identify: 30, translate: 50, ask: 35 };
 
 interface PromptExtras {
   /** Live narration: what Heimdall said about the previous frame. */
@@ -364,7 +380,9 @@ export async function see(o: SeeOptions): Promise<Answer> {
   const cloudModel = o.privacy === 'quality' ? cfg.verifyModel : cfg.cloudModel;
   // Speed: when on-device AI is slow or fails, the person decides whether to use the cloud instead of waiting.
   const askable = !!o.askSwitchToCloud && !o.live && (onDeviceFirst || route.mode === 'only_on_device');
-  const firstCall = attempt(o.mode, route.mode, o.lang, cloudModel, text, o.image, timeout, busyNote);
+  // On-device first: send Nano a smaller photo (the cloud double-check below still gets the full one).
+  const firstImage = onDeviceFirst || route.mode === 'only_on_device' ? await shrinkPart(o.image, ON_DEVICE_MAX_SIDE[o.mode]) : o.image;
+  const firstCall = attempt(o.mode, route.mode, o.lang, cloudModel, text, firstImage, timeout, busyNote);
   firstCall.catch(() => undefined);
   if (askable) {
     const outcome = await Promise.race([firstCall.then(() => 'done' as const, () => 'failed' as const), sleep(ASK_CLOUD_AFTER_MS).then(() => 'slow' as const)]);
